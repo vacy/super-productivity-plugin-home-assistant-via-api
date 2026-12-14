@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0"
+    />
+    <title>Home Assistant</title>
+    <style>
+      /* Theme vars + UI Kit are injected automatically; only layout here. */
+      .stack > * + * {
+        margin-top: var(--s);
+      }
+      .status-value {
+        font-weight: bold;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <div class="stack">
+        <div class="card">
+          <h2>Status</h2>
+          <p>
+            Current state:
+            <span
+              class="status-value"
+              id="state-value"
+              >loading…</span
+            >
+          </p>
+          <p
+            class="text-muted"
+            id="status-hint"
+            hidden
+          ></p>
+          <button
+            class="btn-text"
+            id="btn-refresh"
+            type="button"
+            aria-label="Refresh status"
+          >
+            Refresh
+          </button>
+        </div>
+
+        <div class="card">
+          <h2>Connection</h2>
+          <div class="field">
+            <label for="ha-url">Home Assistant URL</label>
+            <input
+              id="ha-url"
+              type="url"
+              placeholder="http://homeassistant.local:8123"
+            />
+            <p class="field-hint">
+              The host must be declared in the plugin manifest's
+              <code>allowedHosts</code> — see README / scripts/configure.mjs.
+            </p>
+          </div>
+
+          <div class="field">
+            <label for="ha-token">Access token</label>
+            <input
+              id="ha-token"
+              type="password"
+              placeholder="long-lived token"
+            />
+            <p
+              class="field-hint"
+              id="token-note"
+            ></p>
+            <p class="field-hint">
+              Create one in HA: Profile → Security → Long-Lived Access Tokens. The token
+              is stored on this device only and is never synced with your task data.
+            </p>
+          </div>
+
+          <button
+            class="btn-primary"
+            id="btn-save-connection"
+            type="button"
+          >
+            Save URL &amp; token
+          </button>
+          <button
+            class="btn-text"
+            id="btn-test"
+            type="button"
+          >
+            Test connection
+          </button>
+          <button
+            class="btn-text"
+            id="btn-test-push"
+            type="button"
+          >
+            Push test state
+          </button>
+          <button
+            class="btn-text btn-danger"
+            id="btn-clear-token"
+            type="button"
+          >
+            Remove token
+          </button>
+          <p
+            class="field-hint"
+            id="connection-note"
+            hidden
+          ></p>
+        </div>
+
+        <div class="card">
+          <h2>What to send</h2>
+          <div class="row">
+            <label
+              ><input
+                type="checkbox"
+                id="include-current-task"
+              />
+              Include the tracked task's title and project</label
+            >
+            <label
+              ><input
+                type="checkbox"
+                id="include-session-details"
+              />
+              Include session details (mode, cycle, remaining time)</label
+            >
+          </div>
+          <p class="field-hint">
+            Only the focus state (<code>idle / focus / paused / break / break_up</code>)
+            is published unless you turn these on.
+          </p>
+          <button
+            class="btn-primary"
+            id="btn-save-config"
+            type="button"
+          >
+            Save
+          </button>
+        </div>
+
+        <div class="card">
+          <h2>DND automation recipe</h2>
+          <p class="text-muted">
+            Entity: <code id="entity-id-hint">sensor.super_productivity</code>. Start DND
+            when <code>states('sensor…') == 'focus'</code> (or <code>'break'</code>), stop
+            it on <code>'idle'</code>.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      // iframe → plugin.js (host) helper. Messages are flat objects: the host
+      // reads message.type / message.token / message.cfg directly.
+      const send = (type, payload) =>
+        new Promise((resolve, reject) => {
+          const messageId = Math.random().toString(36).slice(2);
+          const onReply = (event) => {
+            if (event.source !== window.parent) return;
+            const data = event.data;
+            if (data.type === 'PLUGIN_MESSAGE_RESPONSE' && data.messageId === messageId) {
+              window.removeEventListener('message', onReply);
+              resolve(data.result);
+            } else if (
+              data.type === 'PLUGIN_MESSAGE_ERROR' &&
+              data.messageId === messageId
+            ) {
+              window.removeEventListener('message', onReply);
+              reject(new Error(data.error));
+            }
+          };
+          window.addEventListener('message', onReply);
+          window.parent.postMessage(
+            { type: 'PLUGIN_MESSAGE', messageId, message: { type, ...(payload ?? {}) } },
+            '*',
+          );
+        });
+
+      const $ = (id) => document.getElementById(id);
+
+      const refresh = async () => {
+        const status = await send('getStatus');
+        $('state-value').textContent = status.state;
+        $('entity-id-hint').textContent = status.cfg.entityId;
+        $('ha-url').value = status.cfg.haUrl;
+        $('include-current-task').checked = status.cfg.includeCurrentTask;
+        $('include-session-details').checked = status.cfg.includeSessionDetails;
+        $('token-note').textContent = status.hasToken
+          ? 'A token is stored on this device.'
+          : 'No token stored yet.';
+        const hint = $('status-hint');
+        hint.hidden = !!(status.hasToken && status.hasFocusApi);
+        hint.textContent = status.hasFocusApi
+          ? 'Save a token to start publishing state.'
+          : 'Approximate focus status (derived from app actions) on this app version — full fidelity needs a SP build with the focus-mode plugin API.';
+      };
+
+      const showNote = (message, isError) => {
+        const note = $('connection-note');
+        note.classList.toggle('field-error', isError);
+        note.classList.toggle('field-hint', !isError);
+        note.textContent = message;
+        note.hidden = false;
+      };
+
+      const saveConnection = async () => {
+        await send('saveConfig', { cfg: { haUrl: $('ha-url').value.trim() } });
+        const token = $('ha-token').value.trim();
+        if (token) {
+          const result = await send('setToken', { token });
+          if (!result.ok) {
+            showNote(result.error, true);
+            return;
+          }
+          $('ha-token').value = '';
+          showNote('Save URL & token done. Token stored locally.', false);
+        } else {
+          showNote('URL saved.', false);
+        }
+        await refresh();
+      };
+
+      const testConnection = async () => {
+        await send('saveConfig', { cfg: { haUrl: $('ha-url').value.trim() } });
+        const result = await send('testConnection');
+        if (result.ok) {
+          showNote('Connection OK.', false);
+        } else {
+          showNote(result.error, true);
+        }
+      };
+
+      const saveConfig = async () => {
+        await send('saveConfig', {
+          cfg: {
+            includeCurrentTask: $('include-current-task').checked,
+            includeSessionDetails: $('include-session-details').checked,
+          },
+        });
+        await refresh();
+      };
+
+      $('btn-refresh').addEventListener('click', () => void refresh());
+      $('btn-save-connection').addEventListener('click', () => void saveConnection());
+      $('btn-test').addEventListener('click', () => void testConnection());
+      $('btn-test-push').addEventListener('click', async () => {
+        await send('saveConfig', { cfg: { haUrl: $('ha-url').value.trim() } });
+        const result = await send('testPush');
+        if (result.ok) {
+          showNote(
+            `State pushed — "${result.entityId}" now exists in HA (state: "idle" until a session runs).`,
+            false,
+          );
+        } else {
+          showNote(result.error, true);
+        }
+      });
+      $('btn-save-config').addEventListener('click', () => void saveConfig());
+      $('btn-clear-token').addEventListener('click', async () => {
+        await send('clearToken');
+        await refresh();
+      });
+
+      PluginAPI.onReady(() => void refresh());
+    </script>
+  </body>
+</html>

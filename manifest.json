@@ -1,0 +1,34 @@
+{
+  "id": "home-assistant",
+  "name": "Home Assistant",
+  "version": "1.0.1",
+  "manifestVersion": 1,
+  "minSupVersion": "20.3.2",
+  "description": "Publishes your focus-mode status to a Home Assistant instance, so HA automations can react (e.g. turn on Do Not Disturb during a focus session). The token is stored locally and never synced.",
+  "author": "jfh",
+  "icon": "icon.svg",
+  "iFrame": true,
+  "hooks": ["focusModeChange", "currentTaskChange", "action"],
+  "permissions": [
+    "http",
+    "getFocusModeState",
+    "getCurrentContextTasks",
+    "getAllProjects",
+    "persistDataSynced",
+    "loadSyncedData",
+    "setSecret",
+    "getSecret",
+    "deleteSecret",
+    "showSnack"
+  ],
+  "allowedHosts": ["localhost", "homeassistant.local"],
+  "dataSharing": [
+    {
+      "recipient": "Home Assistant",
+      "hosts": ["localhost", "homeassistant.local"],
+      "userServer": true,
+      "data": ["timeTracked"],
+      "optionalData": ["taskTitles", "projectAndTagNames"]
+    }
+  ]
+}

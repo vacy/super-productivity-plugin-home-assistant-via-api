@@ -1,0 +1,14 @@
+{
+  "name": "home-assistant-plugin",
+  "version": "1.0.1",
+  "private": true,
+  "description": "Super Productivity → Home Assistant: publishes focus-mode status as an HA entity",
+  "scripts": {
+    "pack": "node scripts/pack.mjs",
+    "configure": "node scripts/configure.mjs",
+    "test": "node scripts/roundtrip.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.15.0"
+  }
+}
